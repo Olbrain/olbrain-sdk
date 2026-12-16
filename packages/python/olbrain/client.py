@@ -530,6 +530,53 @@ class AgentClient:
                          params={'limit': limit, 'offset': offset})
 
     # -------------------------------------------------------------------------
+    # Person records: your users' rows in the agent's per-person tables
+    # -------------------------------------------------------------------------
+
+    def set_person_record(self, user_id: str, table: str, values: Dict[str, Any]) -> Dict[str, Any]:
+        """
+        Create or update your user's row in one of the agent's per-person tables,
+        so the agent already knows it when that user chats (signed in with the
+        same ``sub`` as ``user_id``). Fields not sent are kept; an empty string
+        or None clears one. ``table`` is the table's name as a slug (``"profiles"``).
+
+        Returns {"created", "entry_id", "values", "created_at", "updated_at"}.
+        """
+        response = self._person_request("PUT", table, "", {"user_id": user_id, "values": values},
+                                        "set person record")
+        self._handle_response_errors(response, "set person record")
+        return response.json()
+
+    def get_person_record(self, user_id: str, table: str) -> List[Dict[str, Any]]:
+        """
+        Your user's rows in one of the agent's per-person tables, oldest first
+        (usually one). An empty list when the table has no row for them yet.
+        """
+        response = self._person_request("POST", table, "/read", {"user_id": user_id}, "get person record")
+        if response.status_code == 404 and self._error_code(response) == "person_not_found":
+            return []
+        self._handle_response_errors(response, "get person record")
+        return response.json()["entries"]
+
+    def _person_request(self, method: str, table: str, suffix: str, body: Dict[str, Any],
+                        operation: str) -> requests.Response:
+        # The user id goes in the body, never the URL, so it stays out of request logs.
+        url = (f"{self.agent_url}/api/agents/{quote(self.agent_id, safe='')}"
+               f"/tables/{quote(table, safe='')}/person{suffix}")
+        try:
+            return requests.request(method, url, json=body, timeout=30,
+                                    headers={'Authorization': f'Bearer {self.api_key}'})
+        except requests.exceptions.RequestException as e:
+            raise NetworkError(f"Network error ({operation}): {e}")
+
+    @staticmethod
+    def _error_code(response: requests.Response) -> Optional[str]:
+        try:
+            return response.json()['error']['code']
+        except (ValueError, KeyError, TypeError):
+            return None
+
+    # -------------------------------------------------------------------------
     # Helper Methods
     # -------------------------------------------------------------------------
 

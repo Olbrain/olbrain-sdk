@@ -86,6 +86,14 @@ export interface SessionStats {
   lastMessageAt?: string;
 }
 
+/** One of your user's rows in an agent's per-person table. */
+export interface PersonRecord {
+  entryId: string;
+  values: Record<string, unknown>;
+  createdAt?: string | null;
+  updatedAt?: string | null;
+}
+
 /**
  * Chat response from the agent
  */

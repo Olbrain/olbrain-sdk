@@ -10,6 +10,7 @@ import {
   SessionNotFoundError,
   RateLimitError,
   OlbrainError,
+  NotFoundError,
 } from '../src/core/exceptions';
 
 // Mock fetch
@@ -210,6 +211,37 @@ describe('AgentClient', () => {
       });
 
       await expect(client.getSession('nonexistent')).rejects.toThrow(SessionNotFoundError);
+    });
+  });
+
+  describe('person records', () => {
+    const BASE = 'https://webhook.olbrain.com/api/agents/test-agent/tables/profiles/person';
+    const ok = (body: unknown) => ({ ok: true, json: async () => body });
+    const refused = (status: number, code: string) => ({
+      ok: false, status, headers: new Headers(), json: async () => ({ error: { code, message: 'x' } }),
+    });
+
+    it('sets a record with the user id in the body, not the URL', async () => {
+      (global.fetch as any).mockResolvedValueOnce(ok({ created: true, entry_id: 'e1', values: { name: 'Asha' } }));
+      const r = await client.setPersonRecord('u-42', 'profiles', { name: 'Asha' });
+      expect(r).toMatchObject({ created: true, entryId: 'e1', values: { name: 'Asha' } });
+      const [url, init] = (global.fetch as any).mock.calls[0];
+      expect(url).toBe(BASE);
+      expect(init.method).toBe('PUT');
+      expect(JSON.parse(init.body)).toEqual({ user_id: 'u-42', values: { name: 'Asha' } });
+    });
+
+    it('reads a record, and none yet is an empty array', async () => {
+      (global.fetch as any).mockResolvedValueOnce(ok({ entries: [{ entry_id: 'e1', values: { name: 'Asha' } }] }));
+      expect((await client.getPersonRecord('u-42', 'profiles'))[0].values).toEqual({ name: 'Asha' });
+      expect((global.fetch as any).mock.calls[0][0]).toBe(`${BASE}/read`);
+      (global.fetch as any).mockResolvedValueOnce(refused(404, 'person_not_found'));
+      expect(await client.getPersonRecord('u-42', 'profiles')).toEqual([]);
+    });
+
+    it('a missing table is NotFoundError, not a session error', async () => {
+      (global.fetch as any).mockResolvedValueOnce(refused(404, 'table_not_found'));
+      await expect(client.getPersonRecord('u-42', 'profiles')).rejects.toThrow(NotFoundError);
     });
   });
 
