@@ -32,9 +32,9 @@ const { AgentClient, Olbrain } = require('@olbrain/js-sdk');
 
 ```html
 <!-- Browser, core only: global `Olbrain` (so the class is `Olbrain.Olbrain`) -->
-<script src="https://unpkg.com/@olbrain/js-sdk@1.5.0/dist/index.global.js"></script>
+<script src="https://unpkg.com/@olbrain/js-sdk@1.6.0/dist/index.global.js"></script>
 <!-- Browser, core + ChatWidget: global `OlbrainWidget` -->
-<script src="https://unpkg.com/@olbrain/js-sdk@1.5.0/dist/widget.widget.global.js"></script>
+<script src="https://unpkg.com/@olbrain/js-sdk@1.6.0/dist/widget.widget.global.js"></script>
 ```
 
 `ChatWidget` is **not** exported from the main entry. Get it from the widget
@@ -75,6 +75,8 @@ session reads are `GET {baseUrl}/api/agents/{agentId}/sessions/{id}` and `…/me
 | `deleteSession(sessionId)` | `Promise<void>` | Always throws `OlbrainError`: the Olbrain API has no endpoint to delete a session. |
 | `getMessages(sessionId, limit = 100)` | `Promise<Message[]>` | Oldest first, at most 200. Throws on error. |
 | `getSessionStats(sessionId)` | `Promise<SessionStats>` | Message count, total tokens and timestamps from the session. Throws on error. |
+| `setPersonRecord(userId, table, values)` | `Promise<PersonRecord & { created }>` | Create or update your user's row in a per-person table. See "Person records". |
+| `getPersonRecord(userId, table)` | `Promise<PersonRecord[]>` | Your user's rows in that table, oldest first; `[]` when none yet. |
 | `listen(sessionId, onMessage, onError?)` | `Promise<void>` | Polls the session's messages every 2 s and calls `onMessage` once for each message that arrives after it starts (earlier ones are not replayed). A refused read (e.g. HTTP 401) goes to `onError(StreamingError)` and is retried with backoff (5 s doubling to 60 s). |
 | `stopListening(sessionId)` | `void` | |
 | `close()` | `void` | Stops every stream. |
@@ -100,6 +102,27 @@ const reply = await client.sendAndWait(sessionId, text, { userToken });
 - `sub`: your user's id as a **string**, 1–64 of `A–Z a–z 0–9 _ . : @ + -`. `exp` is required, at most 24 h ahead. `name` and `email` are optional.
 - The same `sub` is the same person on the website chat and through the API.
 - Sent as the `X-Olbrain-User-Token` header, only with your organization's own `ak_` key. A bad or expired token throws `AuthenticationError` (`user_token_invalid`). It is never treated as anonymous.
+
+### Person records (`setPersonRecord`, `getPersonRecord`)
+
+Hand the agent what your app already knows about a user before they chat, and
+keep it in step when it changes. The row lands in one of the agent's
+**per-person** tables, filed under the same person as that user's `userToken`
+(`userId` here = the token's `sub`). When they chat, the agent reads it as
+their own: it can greet them by name and skip questions already answered.
+
+```ts
+await client.setPersonRecord('u_42', 'profiles', { name: 'Asha', city: 'Pune' });
+await client.setPersonRecord('u_42', 'profiles', { city: '' }); // '' or null clears a field
+const rows = await client.getPersonRecord('u_42', 'profiles');  // [] if none yet
+```
+
+- `table`: the table's name as a slug (`'Profiles'` is `'profiles'`), from the agent's **live** version. It must keep one row per person; any other table gives `409 not_a_person_table` (`NetworkError`), an unknown one `NotFoundError` (`table_not_found`).
+- `values`: column key to value. Fields you don't send are kept. An unknown column or a wrong type is a 422 `NetworkError` naming the problem.
+- One row per user: the first call creates it, later calls (and the agent's own saves) update it. If the agent somehow filed two rows for one user, writes get `409 several_rows` until one is deleted in Noesis.
+- Only your organization's own server key (made by an owner) may call these; a share-link or system key throws `AuthenticationError` (403).
+- `PersonRecord` is `{ entryId, values, createdAt?, updatedAt? }`.
+- Calls are `PUT {baseUrl}/api/agents/{agentId}/tables/{table}/person` with `{ user_id, values }` and `POST …/person/read` with `{ user_id }`. The user id is never in the URL.
 
 ### Types
 
@@ -133,7 +156,7 @@ Check `success` as well as catching exceptions. A 200 response can still carry
 ## 2. `ChatWidget` — embeddable chat UI (browser only)
 
 ```html
-<script src="https://unpkg.com/@olbrain/js-sdk@1.5.0/dist/widget.widget.global.js"></script>
+<script src="https://unpkg.com/@olbrain/js-sdk@1.6.0/dist/widget.widget.global.js"></script>
 <script>
   const widget = new OlbrainWidget.ChatWidget({ agentId: '…', apiKey: 'sk_live_…' });
   widget.mount(); // or widget.mount('#chat') / widget.mount(element)

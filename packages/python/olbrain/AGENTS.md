@@ -78,6 +78,8 @@ client is a context manager, and `__exit__` calls `close()`.
 | `get_session_stats(session_id)` | `dict` | `message_count`, `token_usage`, `cost`, `created_at`, `last_message_at`. |
 | `get_messages(session_id, limit=20, offset=0)` | `dict` | `{"messages": [...], "limit", "offset"}`, oldest first; `limit` at most 200. |
 | `update_session(...)`, `delete_session(...)` | — | Always raise `OlbrainError`: the API has no endpoint for them. |
+| `set_person_record(user_id, table, values)` | `dict` | Create or update your user's row in a per-person table. See "Person records". |
+| `get_person_record(user_id, table)` | `list` | Your user's rows in that table, oldest first; `[]` when none yet. |
 
 `on_message` gets each message as a raw dict (`role`, `content`, …). It runs
 on the listener thread, so keep it fast and don't raise from it.
@@ -99,6 +101,32 @@ reply = client.send_and_wait(session_id, text, user_token=token)
 - `sub`: your user's id as a **string**, 1–64 of `A–Z a–z 0–9 _ . : @ + -`. `exp` is required, at most 24 h ahead. `name` and `email` are optional.
 - The same `sub` is the same person on the website chat and through the API.
 - Sent as the `X-Olbrain-User-Token` header, only with your organization's own `ak_` key. A bad or expired token raises `AuthenticationError` (`user_token_invalid`). It is never treated as anonymous.
+
+To start a signed-in user's chat without a throwaway first message, call
+`send_and_wait(None, first_message, user_token=token)`: it creates the session
+and returns the reply, whose `session_id` you keep. (`create_session` sends its
+`title` to the agent as a real, billed message.)
+
+### Person records (`set_person_record`, `get_person_record`)
+
+Hand the agent what your app already knows about a user before they chat, and
+keep it in step when it changes. The row lands in one of the agent's
+**per-person** tables, filed under the same person as that user's
+`user_token` (`user_id` here = the token's `sub`). When they chat, the agent
+reads it as their own: it can greet them by name and skip questions already
+answered.
+
+```python
+client.set_person_record("u_42", "profiles", {"name": "Asha", "city": "Pune"})
+client.set_person_record("u_42", "profiles", {"city": ""})   # "" or None clears a field
+rows = client.get_person_record("u_42", "profiles")          # [] if none yet
+```
+
+- `table`: the table's name as a slug (`"Profiles"` is `"profiles"`), from the agent's **live** version. It must keep one row per person; any other table gives `409 not_a_person_table`, and an unknown one `404 table_not_found` (both `OlbrainError`).
+- `values`: column key to value. Fields you don't send are kept. An unknown column or a wrong type is a 422 `OlbrainError` naming the problem.
+- One row per user: the first call creates it, later calls (and the agent's own saves) update it. If the agent somehow filed two rows for one user, writes get `409 several_rows` until one is deleted in Noesis.
+- Only your organization's own server key (made by an owner) may call these; a share-link or system key gets 403.
+- Calls are `PUT {agent_url}/api/agents/{agent_id}/tables/{table}/person` with `{"user_id", "values"}` and `POST …/person/read` with `{"user_id"}`. The user id is never in the URL.
 
 ### Data classes (`olbrain.session`, re-exported from `olbrain`)
 

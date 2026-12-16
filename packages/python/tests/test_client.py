@@ -87,6 +87,32 @@ class TestAgentClient:
             client.delete_session("s1")
         assert requests_mock.call_count == 0
 
+    def test_sets_a_person_record_with_the_user_id_in_the_body(self, client, requests_mock):
+        url = f"{DOOR}/api/agents/a1/tables/profiles/person"
+        requests_mock.put(url, json={"created": True, "entry_id": "e1", "values": {"name": "Asha"}})
+        assert client.set_person_record("u-42", "profiles", {"name": "Asha"})["created"] is True
+        sent = requests_mock.request_history[0]
+        assert sent.json() == {"user_id": "u-42", "values": {"name": "Asha"}}
+        assert sent.headers["Authorization"] == "Bearer ak_test"
+        assert "u-42" not in sent.url
+
+    def test_reads_a_person_record_and_none_yet_is_empty(self, client, requests_mock):
+        url = f"{DOOR}/api/agents/a1/tables/profiles/person/read"
+        requests_mock.post(url, json={"entries": [{"entry_id": "e1", "values": {"name": "Asha"}}]})
+        assert client.get_person_record("u-42", "profiles")[0]["values"] == {"name": "Asha"}
+        assert requests_mock.request_history[0].json() == {"user_id": "u-42"}
+        requests_mock.post(url, status_code=404, json={"error": {"code": "person_not_found", "message": "x"}})
+        assert client.get_person_record("u-42", "profiles") == []
+
+    def test_a_refused_person_record_raises(self, client, requests_mock):
+        url = f"{DOOR}/api/agents/a1/tables/orders/person"
+        requests_mock.put(url, status_code=409, json={"error": {"code": "not_a_person_table", "message": "x"}})
+        with pytest.raises(OlbrainError, match="409"):
+            client.set_person_record("u-42", "orders", {"a": 1})
+        requests_mock.post(f"{url}/read", status_code=404, json={"error": {"code": "table_not_found", "message": "x"}})
+        with pytest.raises(OlbrainError, match="404"):
+            client.get_person_record("u-42", "orders")
+
     @pytest.mark.parametrize("key", ["ak_test123456", "sk_live_test123456", "org_live_test123456",
                                      "sk_test123456", "org_test123456"])
     def test_api_key_prefixes_accepted(self, key):

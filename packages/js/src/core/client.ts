@@ -12,6 +12,7 @@ import {
   MessageCallback,
   SessionInfo,
   SessionStats,
+  PersonRecord,
   ErrorCallback,
 } from './types';
 import {
@@ -21,6 +22,7 @@ import {
   RateLimitError,
   NetworkError,
   ValidationError,
+  NotFoundError,
 } from './exceptions';
 import { validateApiKey, validateAgentId, formatAuthHeader } from './utils';
 import { StreamManager } from './streaming';
@@ -123,6 +125,35 @@ export class AgentClient {
   }
 
   /**
+   * Create or update your user's row in one of the agent's per-person tables, so the
+   * agent already knows it when that user chats (signed in with the same `sub` as
+   * `userId`). Fields not sent are kept; '' or null clears one. `table` is the
+   * table's name as a slug ('profiles').
+   */
+  async setPersonRecord(
+    userId: string,
+    table: string,
+    values: Record<string, unknown>
+  ): Promise<PersonRecord & { created: boolean }> {
+    const r = await this._request('PUT', this._personPath(table), { user_id: userId, values });
+    return { created: r.created === true, ...this._parsePersonRecord(r) };
+  }
+
+  /**
+   * Your user's rows in one of the agent's per-person tables, oldest first (usually
+   * one). An empty array when the table has no row for them yet.
+   */
+  async getPersonRecord(userId: string, table: string): Promise<PersonRecord[]> {
+    try {
+      const r = await this._request('POST', `${this._personPath(table)}/read`, { user_id: userId });
+      return (r.entries || []).map((e: any) => this._parsePersonRecord(e));
+    } catch (error) {
+      if (error instanceof NotFoundError && error.code === 'person_not_found') return [];
+      throw error;
+    }
+  }
+
+  /**
    * Send a message and wait for response
    */
   async sendAndWait(
@@ -218,6 +249,15 @@ export class AgentClient {
     return `/api/agents/webhook/${encodeURIComponent(this.config.agentId)}`;
   }
 
+  // The user id goes in the body, never the URL, so it stays out of request logs.
+  private _personPath(table: string): string {
+    return `/api/agents/${encodeURIComponent(this.config.agentId)}/tables/${encodeURIComponent(table)}/person`;
+  }
+
+  private _parsePersonRecord(e: any): PersonRecord {
+    return { entryId: e.entry_id, values: e.values || {}, createdAt: e.created_at, updatedAt: e.updated_at };
+  }
+
   private _sessionPath(sessionId: string): string {
     return `/api/agents/${encodeURIComponent(this.config.agentId)}/sessions/${encodeURIComponent(sessionId)}`;
   }
@@ -261,6 +301,9 @@ export class AgentClient {
 
         if (response.status === 401 || response.status === 403) {
           throw new AuthenticationError(errorMessage);
+        } else if (response.status === 404 && path.includes('/tables/')) {
+          // A person-record call: the code says what is missing (table, person).
+          throw new NotFoundError(errorData.error?.code, errorMessage);
         } else if (response.status === 404) {
           throw new SessionNotFoundError(payload?.session_id || 'unknown');
         } else if (response.status === 429) {
