@@ -32,9 +32,9 @@ const { AgentClient, Olbrain } = require('@olbrain/js-sdk');
 
 ```html
 <!-- Browser, core only: global `Olbrain` (so the class is `Olbrain.Olbrain`) -->
-<script src="https://unpkg.com/@olbrain/js-sdk@1.4.0/dist/index.global.js"></script>
+<script src="https://unpkg.com/@olbrain/js-sdk@1.5.0/dist/index.global.js"></script>
 <!-- Browser, core + ChatWidget: global `OlbrainWidget` -->
-<script src="https://unpkg.com/@olbrain/js-sdk@1.4.0/dist/widget.widget.global.js"></script>
+<script src="https://unpkg.com/@olbrain/js-sdk@1.5.0/dist/widget.widget.global.js"></script>
 ```
 
 `ChatWidget` is **not** exported from the main entry. Get it from the widget
@@ -67,9 +67,9 @@ session reads are `GET {baseUrl}/api/agents/{agentId}/sessions/{id}` and `…/me
 
 | Method | Returns | Notes |
 |---|---|---|
-| `createSession(opts?: { title?, userId?, metadata? })` | `Promise<string>` (session id) | Sends `title` (default `'Chat Session'`) to the agent **as the first message**, so the agent sees it. Throws `OlbrainError` if no `session_id` comes back. |
-| `sendAndWait(sessionId, message, opts?: { metadata?, timeout? })` | `Promise<ChatResponse>` | Waits for the agent's reply. `timeout` is in ms (default 30000). The message is trimmed. An empty string throws `ValidationError`. |
-| `send(sessionId, message)` | `Promise<void>` | Same request as `sendAndWait`. It still waits for the server, then discards the reply. |
+| `createSession(opts?: { title?, userId?, metadata?, userToken? })` | `Promise<string>` (session id) | Sends `title` (default `'Chat Session'`) to the agent **as the first message**, so the agent sees it. Throws `OlbrainError` if no `session_id` comes back. |
+| `sendAndWait(sessionId, message, opts?: { metadata?, timeout?, userToken? })` | `Promise<ChatResponse>` | Waits for the agent's reply. `timeout` is in ms (default 30000). The message is trimmed. An empty string throws `ValidationError`. |
+| `send(sessionId, message, opts?: { userToken? })` | `Promise<void>` | Same request as `sendAndWait`. It still waits for the server, then discards the reply. |
 | `getSession(sessionId)` | `Promise<SessionInfo>` | Throws `SessionNotFoundError` for an unknown session (or one of another agent). |
 | `updateSession(sessionId, updates)` | `Promise<SessionInfo>` | Always throws `OlbrainError`: the Olbrain API has no endpoint to change a session. |
 | `deleteSession(sessionId)` | `Promise<void>` | Always throws `OlbrainError`: the Olbrain API has no endpoint to delete a session. |
@@ -78,6 +78,28 @@ session reads are `GET {baseUrl}/api/agents/{agentId}/sessions/{id}` and `…/me
 | `listen(sessionId, onMessage, onError?)` | `Promise<void>` | Polls the session's messages every 2 s and calls `onMessage` once for each message that arrives after it starts (earlier ones are not replayed). A refused read (e.g. HTTP 401) goes to `onError(StreamingError)` and is retried with backoff (5 s doubling to 60 s). |
 | `stopListening(sessionId)` | `void` | |
 | `close()` | `void` | Stops every stream. |
+
+### Signed-in users (`userToken`)
+
+`userId` is only a label: the agent can't trust it, so per-person data tables
+and memory don't follow it. To have the agent know **who** is chatting, sign
+each logged-in user on your server and pass the token with every message:
+
+```ts
+import { SignJWT } from 'jose';
+
+const userToken = await new SignJWT({})
+  .setProtectedHeader({ alg: 'HS256' })
+  .setSubject(user.id)
+  .setExpirationTime('1h')
+  .sign(new TextEncoder().encode(process.env.OLBRAIN_SIGN_IN_SECRET!));
+const reply = await client.sendAndWait(sessionId, text, { userToken });
+```
+
+- The secret is the agent's sign-in secret (the same one its website chat uses for signed-in visitors). Keep it on your server.
+- `sub`: your user's id, 1–64 of `A–Z a–z 0–9 _ . : @ + -`. `exp` is required, at most 24 h ahead. `name` and `email` are optional.
+- The same `sub` is the same person on the website chat and through the API.
+- Sent as the `X-Olbrain-User-Token` header, only with your organization's own `ak_` key. A bad or expired token throws `AuthenticationError` (`user_token_invalid`). It is never treated as anonymous.
 
 ### Types
 
@@ -111,7 +133,7 @@ Check `success` as well as catching exceptions. A 200 response can still carry
 ## 2. `ChatWidget` — embeddable chat UI (browser only)
 
 ```html
-<script src="https://unpkg.com/@olbrain/js-sdk@1.4.0/dist/widget.widget.global.js"></script>
+<script src="https://unpkg.com/@olbrain/js-sdk@1.5.0/dist/widget.widget.global.js"></script>
 <script>
   const widget = new OlbrainWidget.ChatWidget({ agentId: '…', apiKey: 'sk_live_…' });
   widget.mount(); // or widget.mount('#chat') / widget.mount(element)

@@ -68,9 +68,9 @@ client is a context manager, and `__exit__` calls `close()`.
 
 | Method | Returns | Notes |
 |---|---|---|
-| `create_session(on_message=None, title=None, user_id=None, metadata=None, mode="production", description=None)` | `str` session id | Sends `title` (default `"New Session"`) to the agent **as the first message**. `mode` must be `"development"`, `"testing"` or `"production"`, otherwise `ValueError`, but it is not sent: the API always serves the published agent. `description` is stored as `metadata["session_description"]`. If you pass `on_message`, it also calls `listen()`. Timeout 30 s. |
-| `send_and_wait(session_id, message, user_id=None, metadata=None, model=None, timeout=120)` | `ChatResponse` | Waits for the reply. `timeout` is in **seconds**. `model` overrides the agent's model. Empty or whitespace-only messages raise `ValueError`. |
-| `send(session_id, message, user_id=None, metadata=None, model=None, mode="production")` | `dict` (raw JSON) | Same request, but returns the raw response dict (`response`, `token_usage`, `success`, …). It still blocks, with a 120 s timeout. |
+| `create_session(on_message=None, title=None, user_id=None, metadata=None, mode="production", description=None, user_token=None)` | `str` session id | Sends `title` (default `"New Session"`) to the agent **as the first message**. `mode` must be `"development"`, `"testing"` or `"production"`, otherwise `ValueError`, but it is not sent: the API always serves the published agent. `description` is stored as `metadata["session_description"]`. If you pass `on_message`, it also calls `listen()`. Timeout 30 s. |
+| `send_and_wait(session_id, message, user_id=None, metadata=None, model=None, timeout=120, user_token=None)` | `ChatResponse` | Waits for the reply. `timeout` is in **seconds**. `model` overrides the agent's model. Empty or whitespace-only messages raise `ValueError`. |
+| `send(session_id, message, user_id=None, metadata=None, model=None, mode="production", user_token=None)` | `dict` (raw JSON) | Same request, but returns the raw response dict (`response`, `token_usage`, `success`, …). It still blocks, with a 120 s timeout. |
 | `listen(session_id, on_message)` | `None` | Starts a background daemon thread that polls the session's messages every 2 s and calls `on_message` once per **new** message (messages already there are skipped). Calling it again for the same session does nothing. |
 | `run()` | `None` | Blocks until Ctrl+C, then calls `close()`. Use it to keep a script alive for `listen` callbacks. |
 | `close()` | `None` | Stops all listeners. |
@@ -81,6 +81,24 @@ client is a context manager, and `__exit__` calls `close()`.
 
 `on_message` gets each message as a raw dict (`role`, `content`, …). It runs
 on the listener thread, so keep it fast and don't raise from it.
+
+### Signed-in users (`user_token`)
+
+`user_id` is only a label: the agent can't trust it, so per-person data tables
+and memory don't follow it. To have the agent know **who** is chatting, sign
+each logged-in user on your server and pass the token with every message:
+
+```python
+import time, jwt  # PyJWT
+
+token = jwt.encode({"sub": user.id, "exp": int(time.time()) + 3600}, SIGN_IN_SECRET, algorithm="HS256")
+reply = client.send_and_wait(session_id, text, user_token=token)
+```
+
+- `SIGN_IN_SECRET` is the agent's sign-in secret (the same one its website chat uses for signed-in visitors). Keep it on your server.
+- `sub`: your user's id, 1–64 of `A–Z a–z 0–9 _ . : @ + -`. `exp` is required, at most 24 h ahead. `name` and `email` are optional.
+- The same `sub` is the same person on the website chat and through the API.
+- Sent as the `X-Olbrain-User-Token` header, only with your organization's own `ak_` key. A bad or expired token raises `AuthenticationError` (`user_token_invalid`). It is never treated as anonymous.
 
 ### Data classes (`olbrain.session`, re-exported from `olbrain`)
 
@@ -129,7 +147,7 @@ returns them.
 | Condition | Raised |
 |---|---|
 | Bad constructor args, empty message, bad `mode`/`status` | `ValueError` (**not** `ValidationError`) |
-| HTTP 401 | `AuthenticationError` |
+| HTTP 401 | `AuthenticationError`, with the API's message (a bad key, or a bad or expired `user_token`) |
 | HTTP 404 whose detail mentions "session" | `SessionNotFoundError` (a subclass of `SessionError`) |
 | Other HTTP 404 | `OlbrainError` ("Endpoint not found (404) …") |
 | HTTP 429 | `RateLimitError` (`.retry_after` from `detail.retry_after`, may be `None`) |

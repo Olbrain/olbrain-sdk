@@ -185,7 +185,8 @@ class AgentClient:
         user_id: str = None,
         metadata: Dict[str, Any] = None,
         mode: str = "production",
-        description: str = None
+        description: str = None,
+        user_token: str = None
     ) -> str:
         """
         Create new session via webhook endpoint.
@@ -200,6 +201,9 @@ class AgentClient:
             metadata: Optional metadata dict
             mode: Kept for compatibility and not sent: the Olbrain API always serves the published agent
             description: Optional session description
+            user_token: Optional signed-in user's token, signed on your server with the
+                agent's sign-in secret (HS256 JWT with `sub` and `exp`, at most 24 h).
+                The agent then knows the person across visits. Sent as X-Olbrain-User-Token.
 
         Returns:
             session_id (string)
@@ -232,7 +236,8 @@ class AgentClient:
                 headers={
                     'Authorization': f'Bearer {self.api_key}',
                     'Content-Type': 'application/json',
-                    **({'X-Agent-ID': self.agent_id} if self.agent_id else {})
+                    **({'X-Agent-ID': self.agent_id} if self.agent_id else {}),
+                    **({'X-Olbrain-User-Token': user_token} if user_token else {})
                 },
                 json=payload,
                 timeout=30
@@ -264,7 +269,8 @@ class AgentClient:
         user_id: str = None,
         metadata: Dict[str, Any] = None,
         model: str = None,
-        mode: str = "production"
+        mode: str = "production",
+        user_token: str = None
     ) -> Dict[str, Any]:
         """
         Send message to agent via webhook.
@@ -278,6 +284,9 @@ class AgentClient:
             metadata: Optional message metadata
             model: Optional model override (e.g., 'gpt-4', 'claude-3-opus')
             mode: Kept for compatibility and not sent: the Olbrain API always serves the published agent
+            user_token: Optional signed-in user's token, signed on your server with the
+                agent's sign-in secret (HS256 JWT with `sub` and `exp`, at most 24 h).
+                The agent then knows the person across visits. Sent as X-Olbrain-User-Token.
 
         Returns:
             Response dict with success, response, token_usage, etc.
@@ -307,7 +316,8 @@ class AgentClient:
                 headers={
                     'Authorization': f'Bearer {self.api_key}',
                     'Content-Type': 'application/json',
-                    **({'X-Agent-ID': self.agent_id} if self.agent_id else {})
+                    **({'X-Agent-ID': self.agent_id} if self.agent_id else {}),
+                    **({'X-Olbrain-User-Token': user_token} if user_token else {})
                 },
                 json=payload,
                 timeout=120
@@ -336,7 +346,8 @@ class AgentClient:
         user_id: str = None,
         metadata: Dict[str, Any] = None,
         model: str = None,
-        timeout: int = 120
+        timeout: int = 120,
+        user_token: str = None
     ) -> ChatResponse:
         """
         Send message and wait for response (synchronous).
@@ -350,6 +361,9 @@ class AgentClient:
             metadata: Optional message metadata
             model: Optional model override
             timeout: Request timeout in seconds (default: 120)
+            user_token: Optional signed-in user's token, signed on your server with the
+                agent's sign-in secret (HS256 JWT with `sub` and `exp`, at most 24 h).
+                The agent then knows the person across visits. Sent as X-Olbrain-User-Token.
 
         Returns:
             ChatResponse with text, token_usage, model_used, etc.
@@ -380,7 +394,8 @@ class AgentClient:
                 headers={
                     'Authorization': f'Bearer {self.api_key}',
                     'Content-Type': 'application/json',
-                    **({'X-Agent-ID': self.agent_id} if self.agent_id else {})
+                    **({'X-Agent-ID': self.agent_id} if self.agent_id else {}),
+                    **({'X-Olbrain-User-Token': user_token} if user_token else {})
                 },
                 json=payload,
                 timeout=timeout
@@ -539,7 +554,12 @@ class AgentClient:
             return
 
         if response.status_code == 401:
-            raise AuthenticationError("Invalid API key")
+            # The API's own words: a bad user token is a 401 too, not a bad key.
+            try:
+                message = response.json()['error']['message']
+            except (ValueError, KeyError, TypeError):
+                message = "Invalid API key"
+            raise AuthenticationError(message)
 
         if response.status_code == 404:
             # Better error message with proper error handling

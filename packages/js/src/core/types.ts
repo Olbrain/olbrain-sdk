@@ -19,6 +19,13 @@ export interface CreateSessionOptions {
   title?: string;
   userId?: string;
   metadata?: Record<string, any>;
+  /**
+   * Your signed-in user's token, signed on YOUR server with the agent's
+   * sign-in secret (HS256 JWT with `sub` and `exp`, at most 24 h). The agent
+   * then knows the person: per-person tables and memory carry across visits.
+   * Sent as the `X-Olbrain-User-Token` header. Server-side only.
+   */
+  userToken?: string;
 }
 
 /**
@@ -36,6 +43,13 @@ export interface SessionUpdates {
 export interface SendOptions {
   metadata?: Record<string, any>;
   timeout?: number;
+  /**
+   * Your signed-in user's token, signed on YOUR server with the agent's
+   * sign-in secret (HS256 JWT with `sub` and `exp`, at most 24 h). The agent
+   * then knows the person: per-person tables and memory carry across visits.
+   * Sent as the `X-Olbrain-User-Token` header. Server-side only.
+   */
+  userToken?: string;
 }
 
 /**

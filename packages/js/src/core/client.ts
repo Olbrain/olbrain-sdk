@@ -65,7 +65,7 @@ export class AgentClient {
       payload.metadata = options.metadata;
     }
 
-    const response = await this._request('POST', this._chatPath(), payload);
+    const response = await this._request('POST', this._chatPath(), payload, DEFAULT_TIMEOUT_MS, options?.userToken);
 
     if (!response.session_id) {
       throw new OlbrainError('Failed to create session: no session_id returned');
@@ -146,7 +146,7 @@ export class AgentClient {
 
     const timeout = options?.timeout || DEFAULT_TIMEOUT_MS;
 
-    const response = await this._request('POST', this._chatPath(), payload, timeout);
+    const response = await this._request('POST', this._chatPath(), payload, timeout, options?.userToken);
 
     return {
       text: response.response || response.text || '',
@@ -167,7 +167,7 @@ export class AgentClient {
   /**
    * Send a message (fire and forget)
    */
-  async send(sessionId: string, message: string): Promise<void> {
+  async send(sessionId: string, message: string, options?: Pick<SendOptions, 'userToken'>): Promise<void> {
     if (!message) {
       throw new ValidationError('Message cannot be empty');
     }
@@ -176,7 +176,7 @@ export class AgentClient {
       session_id: sessionId,
       message: message.trim(),
       response_mode: 'sync',
-    });
+    }, DEFAULT_TIMEOUT_MS, options?.userToken);
   }
 
   /**
@@ -229,7 +229,8 @@ export class AgentClient {
     method: string,
     path: string,
     payload?: any,
-    timeout: number = DEFAULT_TIMEOUT_MS
+    timeout: number = DEFAULT_TIMEOUT_MS,
+    userToken?: string
   ): Promise<any> {
     const url = `${this.config.baseUrl}${path}`;
     const headers: Record<string, string> = {
@@ -237,6 +238,7 @@ export class AgentClient {
       'Authorization': formatAuthHeader(this.config.apiKey),
       'X-Agent-ID': this.config.agentId,
     };
+    if (userToken) headers['X-Olbrain-User-Token'] = userToken;
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);

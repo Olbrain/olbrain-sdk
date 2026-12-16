@@ -160,6 +160,18 @@ describe('AgentClient', () => {
       await expect(client.sendAndWait('s1', 'Hi')).rejects.toThrow("The agent couldn't complete this request.");
     });
 
+    it('sends a signed user token as X-Olbrain-User-Token on chat calls, and only when given', async () => {
+      (global.fetch as any).mockImplementation(async () => ok({ session_id: 's1', response: 'Hi', success: true }));
+      await client.createSession({ userToken: 't-create' });
+      await client.sendAndWait('s1', 'Hi', { userToken: 't-wait' });
+      await client.send('s1', 'Hi', { userToken: 't-send' });
+      await client.sendAndWait('s1', 'Hi');
+      const sent = (global.fetch as any).mock.calls.map((c: any[]) => c[1].headers['X-Olbrain-User-Token']);
+      expect(sent).toEqual(['t-create', 't-wait', 't-send', undefined]);
+      // The token is a header, never the body.
+      expect(JSON.parse((global.fetch as any).mock.calls[1][1].body)).not.toHaveProperty('userToken');
+    });
+
     it('has no API to change or delete a session, so it says so without a request', async () => {
       await expect(client.updateSession('s1', { title: 'x' })).rejects.toThrow(OlbrainError);
       await expect(client.deleteSession('s1')).rejects.toThrow(/not supported/);
