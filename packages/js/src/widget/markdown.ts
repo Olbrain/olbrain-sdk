@@ -59,6 +59,15 @@ function escapeHtml(text: string): string {
   return div.innerHTML;
 }
 
+const URL_ATTRS = ['href', 'src', 'xlink:href', 'formaction', 'action', 'poster', 'background', 'cite', 'data'];
+
+/** Allow only http(s), mailto, tel or scheme-less (relative / #fragment) URLs */
+function isSafeUrl(value: string): boolean {
+  const v = value.replace(/[\u0000-\u0020\u007f]/g, '');
+  const scheme = /^([a-z][a-z0-9+.-]*):/i.exec(v);
+  return !scheme || ['http', 'https', 'mailto', 'tel'].includes(scheme[1].toLowerCase());
+}
+
 /**
  * Sanitize HTML to allow safe markdown tags but prevent XSS
  * This is a basic approach that whitelists common markdown tags
@@ -69,7 +78,7 @@ function sanitizeHtml(html: string): string {
   temp.innerHTML = html;
 
   // Remove potentially dangerous elements/attributes
-  const dangerousElements = temp.querySelectorAll('script, iframe, object, embed');
+  const dangerousElements = temp.querySelectorAll('script, iframe, object, embed, frame, frameset, form, base, meta, link, style, svg, math');
   dangerousElements.forEach(el => el.remove());
 
   // Remove event handlers from all elements
@@ -82,11 +91,13 @@ function sanitizeHtml(html: string): string {
       }
     });
 
-    // Remove javascript: protocol from href and src
-    ['href', 'src'].forEach(attr => {
-      const value = el.getAttribute(attr);
-      if (value && value.toLowerCase().startsWith('javascript:')) {
-        el.removeAttribute(attr);
+    // URL-bearing attributes: allowlist schemes (browsers ignore whitespace/control chars inside a scheme)
+    Array.from(el.attributes).forEach(attr => {
+      const name = attr.name.toLowerCase();
+      if (name === 'srcset') {
+        el.removeAttribute(attr.name); // ponytail: dropped, not parsed; candidates aren't validated
+      } else if (URL_ATTRS.includes(name) && !isSafeUrl(attr.value)) {
+        el.removeAttribute(attr.name);
       }
     });
   });
