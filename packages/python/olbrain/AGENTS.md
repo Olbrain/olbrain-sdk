@@ -91,12 +91,12 @@ each logged-in user on your server and pass the token with every message:
 ```python
 import time, jwt  # PyJWT
 
-token = jwt.encode({"sub": user.id, "exp": int(time.time()) + 3600}, SIGN_IN_SECRET, algorithm="HS256")
+token = jwt.encode({"sub": str(user.id), "exp": int(time.time()) + 3600}, SIGN_IN_SECRET, algorithm="HS256")
 reply = client.send_and_wait(session_id, text, user_token=token)
 ```
 
 - `SIGN_IN_SECRET` is the agent's sign-in secret (the same one its website chat uses for signed-in visitors). Keep it on your server.
-- `sub`: your user's id, 1–64 of `A–Z a–z 0–9 _ . : @ + -`. `exp` is required, at most 24 h ahead. `name` and `email` are optional.
+- `sub`: your user's id as a **string**, 1–64 of `A–Z a–z 0–9 _ . : @ + -`. `exp` is required, at most 24 h ahead. `name` and `email` are optional.
 - The same `sub` is the same person on the website chat and through the API.
 - Sent as the `X-Olbrain-User-Token` header, only with your organization's own `ak_` key. A bad or expired token raises `AuthenticationError` (`user_token_invalid`). It is never treated as anonymous.
 
