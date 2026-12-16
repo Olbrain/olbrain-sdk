@@ -5,7 +5,7 @@ Tests for AgentClient: it talks to the Olbrain API at webhook.olbrain.com.
 import pytest
 
 from olbrain import AgentClient
-from olbrain.exceptions import OlbrainError, SessionNotFoundError
+from olbrain.exceptions import AuthenticationError, OlbrainError, SessionNotFoundError
 from olbrain.streaming import MessageStream
 
 DOOR = "https://webhook.olbrain.com"
@@ -42,6 +42,22 @@ class TestAgentClient:
         assert [r.url for r in requests_mock.request_history] == [CHAT, CHAT]
         assert requests_mock.request_history[1].json()["session_id"] == "s1"
         assert requests_mock.request_history[1].headers["Authorization"] == "Bearer ak_test"
+
+    def test_sends_a_signed_user_token_header_only_when_given(self, client, requests_mock):
+        requests_mock.post(CHAT, json={"session_id": "s1", "response": "Hi", "success": True})
+        client.create_session(user_token="t-create")
+        client.send("s1", "Hi", user_token="t-send")
+        client.send_and_wait("s1", "Hi", user_token="t-wait")
+        client.send_and_wait("s1", "Hi")
+        sent = [r.headers.get("X-Olbrain-User-Token") for r in requests_mock.request_history]
+        assert sent == ["t-create", "t-send", "t-wait", None]
+        assert all("user_token" not in r.json() for r in requests_mock.request_history)
+
+    def test_a_refused_user_token_says_so_not_bad_key(self, client, requests_mock):
+        requests_mock.post(CHAT, status_code=401, json={"error": {
+            "code": "user_token_invalid", "message": "The user token isn't valid for this agent or has expired."}})
+        with pytest.raises(AuthenticationError, match="user token"):
+            client.send_and_wait("s1", "Hi", user_token="expired")
 
     def test_never_sends_a_session_mode(self, client, requests_mock):
         """The runtime refuses mode "production" with a 422; the Olbrain API always serves the published agent."""
