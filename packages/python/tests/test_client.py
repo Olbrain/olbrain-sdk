@@ -156,13 +156,22 @@ class TestResends:
     def no_sleep(self, monkeypatch):
         monkeypatch.setattr("olbrain.client.time.sleep", lambda s: None)
 
-    def test_resends_after_a_502_with_no_key_inside_a_conversation(self, client, requests_mock):
+    def test_resends_after_a_502_under_the_message_s_own_key_inside_a_conversation(self, client, requests_mock):
         requests_mock.post(CHAT, [{"status_code": 502, "json": {"error": {"code": "upstream_error"}}},
                                   {"json": {"session_id": "s1", "response": "Hi"}}])
         assert client.send_and_wait("s1", "Hello").text == "Hi"
         first, second = requests_mock.request_history
         assert first.json() == second.json()
-        assert "Idempotency-Key" not in first.headers
+        assert len(first.headers["Idempotency-Key"]) >= 16
+        assert second.headers["Idempotency-Key"] == first.headers["Idempotency-Key"]
+
+    def test_the_same_words_sent_twice_are_two_messages(self, client, requests_mock):
+        # "yes" to two questions in a row: each call is its own message, never a replay of the first
+        requests_mock.post(CHAT, json={"session_id": "s1", "response": "ok"})
+        client.send_and_wait("s1", "yes")
+        client.send_and_wait("s1", "yes")
+        first, second = requests_mock.request_history
+        assert first.headers["Idempotency-Key"] != second.headers["Idempotency-Key"]
 
     def test_resends_after_a_timeout_and_message_in_progress_but_not_agent_archived(self, client, requests_mock):
         import requests
