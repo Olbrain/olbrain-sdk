@@ -30,6 +30,22 @@ import { StreamManager } from './streaming';
 // The Olbrain API. The old run.app host this SDK defaulted to no longer exists.
 const DEFAULT_BASE_URL = 'https://webhook.olbrain.com';
 const DEFAULT_TIMEOUT_MS = 30000;
+const DEFAULT_MAX_RETRIES = 2;
+
+/** A new Idempotency-Key: crypto.randomUUID where the runtime has it. */
+function newIdempotencyKey(): string {
+  return globalThis.crypto?.randomUUID?.()
+    ?? `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}${Math.random().toString(36).slice(2)}`;
+}
+
+/** A failed chat send that may succeed when sent again. Never a 4xx about the request itself. */
+function isRetryable(error: unknown): boolean {
+  if ((error as Error)?.name === 'AbortError') return true;
+  if (!(error instanceof NetworkError)) return false;
+  if (error.statusCode === undefined) return true;
+  return [502, 503, 504].includes(error.statusCode)
+    || (error.statusCode === 409 && error.code === 'message_in_progress');
+}
 
 /**
  * Main API client for interacting with Olbrain agents
@@ -46,6 +62,7 @@ export class AgentClient {
       agentId: config.agentId,
       apiKey: config.apiKey,
       baseUrl: (config.baseUrl || DEFAULT_BASE_URL).replace(/\/$/, ''),
+      maxRetries: config.maxRetries ?? DEFAULT_MAX_RETRIES,
     };
 
     this.streamManager = new StreamManager();
@@ -67,7 +84,7 @@ export class AgentClient {
       payload.metadata = options.metadata;
     }
 
-    const response = await this._request('POST', this._chatPath(), payload, DEFAULT_TIMEOUT_MS, options?.userToken);
+    const response = await this._chat(payload, DEFAULT_TIMEOUT_MS, options?.userToken, options?.idempotencyKey);
 
     if (!response.session_id) {
       throw new OlbrainError('Failed to create session: no session_id returned');
@@ -177,7 +194,7 @@ export class AgentClient {
 
     const timeout = options?.timeout || DEFAULT_TIMEOUT_MS;
 
-    const response = await this._request('POST', this._chatPath(), payload, timeout, options?.userToken);
+    const response = await this._chat(payload, timeout, options?.userToken, options?.idempotencyKey);
 
     return {
       text: response.response || response.text || '',
@@ -198,16 +215,16 @@ export class AgentClient {
   /**
    * Send a message (fire and forget)
    */
-  async send(sessionId: string, message: string, options?: Pick<SendOptions, 'userToken'>): Promise<void> {
+  async send(sessionId: string, message: string, options?: Pick<SendOptions, 'userToken' | 'idempotencyKey'>): Promise<void> {
     if (!message) {
       throw new ValidationError('Message cannot be empty');
     }
 
-    await this._request('POST', this._chatPath(), {
+    await this._chat({
       session_id: sessionId,
       message: message.trim(),
       response_mode: 'sync',
-    }, DEFAULT_TIMEOUT_MS, options?.userToken);
+    }, DEFAULT_TIMEOUT_MS, options?.userToken, options?.idempotencyKey);
   }
 
   /**
@@ -245,6 +262,28 @@ export class AgentClient {
     this.streamManager.stopAllStreams();
   }
 
+  /**
+   * One chat message, resent on a timeout, a network error, a 502/503/504 or a
+   * 409 message_in_progress. The API answers a resend from the first reply,
+   * so a resend is never answered or charged twice. Within a conversation it
+   * matches the resend by session_id; a message without one (a new
+   * conversation) gets an Idempotency-Key, the same on every resend. A key is
+   * not added otherwise: a request with a key is matched by that key alone,
+   * which would stop the API catching a resend made by a new call.
+   */
+  private async _chat(payload: Record<string, any>, timeout: number, userToken?: string, idempotencyKey?: string): Promise<any> {
+    const key = idempotencyKey ?? (payload.session_id ? undefined : newIdempotencyKey());
+    for (let attempt = 0; ; attempt++) {
+      try {
+        return await this._request('POST', this._chatPath(), payload, timeout, userToken, key);
+      } catch (error) {
+        if (attempt >= this.config.maxRetries || !isRetryable(error)) throw error;
+        const waitMs = (error as NetworkError).code === 'message_in_progress' ? 5000 : 1000 * 2 ** attempt;
+        await new Promise((resolve) => setTimeout(resolve, waitMs));
+      }
+    }
+  }
+
   private _chatPath(): string {
     return `/api/agents/webhook/${encodeURIComponent(this.config.agentId)}`;
   }
@@ -270,7 +309,8 @@ export class AgentClient {
     path: string,
     payload?: any,
     timeout: number = DEFAULT_TIMEOUT_MS,
-    userToken?: string
+    userToken?: string,
+    idempotencyKey?: string
   ): Promise<any> {
     const url = `${this.config.baseUrl}${path}`;
     const headers: Record<string, string> = {
@@ -279,6 +319,7 @@ export class AgentClient {
       'X-Agent-ID': this.config.agentId,
     };
     if (userToken) headers['X-Olbrain-User-Token'] = userToken;
+    if (idempotencyKey) headers['Idempotency-Key'] = idempotencyKey;
 
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeout);
@@ -309,10 +350,8 @@ export class AgentClient {
         } else if (response.status === 429) {
           const retryAfter = response.headers.get('Retry-After');
           throw new RateLimitError(errorMessage, retryAfter ? parseInt(retryAfter) : undefined);
-        } else if (response.status >= 500) {
-          throw new NetworkError(errorMessage, response.status);
         } else {
-          throw new NetworkError(errorMessage, response.status);
+          throw new NetworkError(errorMessage, response.status, errorData.error?.code);
         }
       }
 

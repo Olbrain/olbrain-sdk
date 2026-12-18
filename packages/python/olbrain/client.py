@@ -13,6 +13,7 @@ import os
 import requests
 import logging
 import time
+import uuid
 from urllib.parse import quote
 from typing import Callable, Optional, Dict, Any, List
 
@@ -143,7 +144,8 @@ class AgentClient:
         self,
         agent_id: str,
         api_key: str,
-        agent_url: Optional[str] = None
+        agent_url: Optional[str] = None,
+        max_retries: int = 2
     ):
         """
         Initialize Olbrain client
@@ -153,6 +155,9 @@ class AgentClient:
             api_key: Access key (ak_…); 'sk_live_', 'org_live_', 'sk_' and 'org_' are also accepted
             agent_url: Optional API base URL. Falls back to the OLBRAIN_AGENT_URL
                 environment variable, then https://webhook.olbrain.com
+            max_retries: How many times a chat message is resent after a timeout, a
+                connection error, a 502/503/504 or a 409 message_in_progress (default 2;
+                0 turns it off). A resend is answered from the first reply, never twice.
 
         Raises:
             ValueError: If agent_id or api_key is invalid
@@ -168,6 +173,7 @@ class AgentClient:
 
         self.agent_id = agent_id
         self.api_key = api_key
+        self.max_retries = max_retries
 
         # Explicit argument, then OLBRAIN_AGENT_URL, then the Olbrain API
         agent_url = agent_url or os.environ.get("OLBRAIN_AGENT_URL") or "https://webhook.olbrain.com"
@@ -186,7 +192,8 @@ class AgentClient:
         metadata: Dict[str, Any] = None,
         mode: str = "production",
         description: str = None,
-        user_token: str = None
+        user_token: str = None,
+        idempotency_key: str = None
     ) -> str:
         """
         Create new session via webhook endpoint.
@@ -204,6 +211,9 @@ class AgentClient:
             user_token: Optional signed-in user's token, signed on your server with the
                 agent's sign-in secret (HS256 JWT with `sub` and `exp`, at most 24 h).
                 The agent then knows the person across visits. Sent as X-Olbrain-User-Token.
+            idempotency_key: Optional Idempotency-Key. Pass the same key when YOU resend
+                a message (a "Tap to retry" button) and the first reply comes back instead
+                of a second one. The SDK's own resends are already covered.
 
         Returns:
             session_id (string)
@@ -231,19 +241,7 @@ class AgentClient:
                 payload['metadata'] = request_metadata
 
             # Create session via webhook endpoint
-            response = requests.post(
-                self._chat_url(),
-                headers={
-                    'Authorization': f'Bearer {self.api_key}',
-                    'Content-Type': 'application/json',
-                    **({'X-Agent-ID': self.agent_id} if self.agent_id else {}),
-                    **({'X-Olbrain-User-Token': user_token} if user_token else {})
-                },
-                json=payload,
-                timeout=30
-            )
-
-            self._handle_response_errors(response, "create session")
+            response = self._post_chat(payload, 30, user_token, idempotency_key, "create session")
 
             data = response.json()
             session_id = data.get('session_id')
@@ -270,7 +268,8 @@ class AgentClient:
         metadata: Dict[str, Any] = None,
         model: str = None,
         mode: str = "production",
-        user_token: str = None
+        user_token: str = None,
+        idempotency_key: str = None
     ) -> Dict[str, Any]:
         """
         Send message to agent via webhook.
@@ -287,6 +286,9 @@ class AgentClient:
             user_token: Optional signed-in user's token, signed on your server with the
                 agent's sign-in secret (HS256 JWT with `sub` and `exp`, at most 24 h).
                 The agent then knows the person across visits. Sent as X-Olbrain-User-Token.
+            idempotency_key: Optional Idempotency-Key. Pass the same key when YOU resend
+                a message (a "Tap to retry" button) and the first reply comes back instead
+                of a second one. The SDK's own resends are already covered.
 
         Returns:
             Response dict with success, response, token_usage, etc.
@@ -311,20 +313,7 @@ class AgentClient:
             if model:
                 payload['model'] = model
 
-            response = requests.post(
-                self._chat_url(),
-                headers={
-                    'Authorization': f'Bearer {self.api_key}',
-                    'Content-Type': 'application/json',
-                    **({'X-Agent-ID': self.agent_id} if self.agent_id else {}),
-                    **({'X-Olbrain-User-Token': user_token} if user_token else {})
-                },
-                json=payload,
-                timeout=120
-            )
-
-            # Check for errors before attempting to parse
-            self._handle_response_errors(response, "send message")
+            response = self._post_chat(payload, 120, user_token, idempotency_key, "send message")
             
             # Only parse if response was successful
             if response.status_code == 200:
@@ -347,7 +336,8 @@ class AgentClient:
         metadata: Dict[str, Any] = None,
         model: str = None,
         timeout: int = 120,
-        user_token: str = None
+        user_token: str = None,
+        idempotency_key: str = None
     ) -> ChatResponse:
         """
         Send message and wait for response (synchronous).
@@ -364,6 +354,9 @@ class AgentClient:
             user_token: Optional signed-in user's token, signed on your server with the
                 agent's sign-in secret (HS256 JWT with `sub` and `exp`, at most 24 h).
                 The agent then knows the person across visits. Sent as X-Olbrain-User-Token.
+            idempotency_key: Optional Idempotency-Key. Pass the same key when YOU resend
+                a message (a "Tap to retry" button) and the first reply comes back instead
+                of a second one. The SDK's own resends are already covered.
 
         Returns:
             ChatResponse with text, token_usage, model_used, etc.
@@ -389,20 +382,7 @@ class AgentClient:
             if model:
                 payload['model'] = model
 
-            response = requests.post(
-                self._chat_url(),
-                headers={
-                    'Authorization': f'Bearer {self.api_key}',
-                    'Content-Type': 'application/json',
-                    **({'X-Agent-ID': self.agent_id} if self.agent_id else {}),
-                    **({'X-Olbrain-User-Token': user_token} if user_token else {})
-                },
-                json=payload,
-                timeout=timeout
-            )
-
-            # Check for errors before attempting to parse
-            self._handle_response_errors(response, "send message")
+            response = self._post_chat(payload, timeout, user_token, idempotency_key, "send message")
             
             # Only parse if response was successful
             if response.status_code == 200:
@@ -579,6 +559,44 @@ class AgentClient:
     # -------------------------------------------------------------------------
     # Helper Methods
     # -------------------------------------------------------------------------
+
+    def _post_chat(self, payload, timeout, user_token, idempotency_key, operation) -> requests.Response:
+        """
+        One chat message, resent on a timeout, a connection error, a 502/503/504 or a
+        409 message_in_progress. The API answers a resend from the first reply, so a
+        resend is never answered or charged twice. Within a conversation it matches the
+        resend by session_id; a message without one (a new conversation) gets an
+        Idempotency-Key, the same on every resend. A key is not added otherwise: a
+        request with a key is matched by that key alone, which would stop the API
+        catching a resend made by a new call.
+        """
+        key = idempotency_key or (None if payload.get('session_id') else uuid.uuid4().hex)
+        headers = {
+            'Authorization': f'Bearer {self.api_key}',
+            'Content-Type': 'application/json',
+            **({'X-Agent-ID': self.agent_id} if self.agent_id else {}),
+            **({'X-Olbrain-User-Token': user_token} if user_token else {}),
+            **({'Idempotency-Key': key} if key else {}),
+        }
+        for attempt in range(self.max_retries + 1):
+            last = attempt == self.max_retries
+            try:
+                response = requests.post(self._chat_url(), headers=headers, json=payload, timeout=timeout)
+            except (requests.exceptions.Timeout, requests.exceptions.ConnectionError):
+                if last:
+                    raise
+                time.sleep(2 ** attempt)
+                continue
+            try:
+                code = response.json().get('error', {}).get('code')
+            except (ValueError, AttributeError):
+                code = None
+            in_progress = response.status_code == 409 and code == 'message_in_progress'
+            if not last and (response.status_code in (502, 503, 504) or in_progress):
+                time.sleep(5 if in_progress else 2 ** attempt)
+                continue
+            self._handle_response_errors(response, operation)
+            return response
 
     def _chat_url(self) -> str:
         return f"{self.agent_url}/api/agents/webhook/{quote(self.agent_id, safe='')}"

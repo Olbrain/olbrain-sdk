@@ -57,11 +57,14 @@ export class RateLimitError extends OlbrainError {
  */
 export class NetworkError extends OlbrainError {
   statusCode?: number;
+  /** The API's error code, when it sent one (e.g. 'message_in_progress'). */
+  code?: string;
 
-  constructor(message: string = 'Network error', statusCode?: number) {
+  constructor(message: string = 'Network error', statusCode?: number, code?: string) {
     super(message);
     this.name = 'NetworkError';
     this.statusCode = statusCode;
+    this.code = code;
     Object.setPrototypeOf(this, NetworkError.prototype);
   }
 }

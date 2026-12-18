@@ -10,6 +10,12 @@ export interface AgentConfig {
   agentId: string;
   apiKey: string;
   baseUrl?: string;
+  /**
+   * How many times a chat message is resent after a timeout, a network error,
+   * a 502/503/504 or a 409 message_in_progress (default 2; 0 turns it off).
+   * A resend is answered from the first reply, never twice.
+   */
+  maxRetries?: number;
 }
 
 /**
@@ -26,6 +32,8 @@ export interface CreateSessionOptions {
    * Sent as the `X-Olbrain-User-Token` header. Server-side only.
    */
   userToken?: string;
+  /** Sent as the `Idempotency-Key` header. One is made for you when you don't pass it. */
+  idempotencyKey?: string;
 }
 
 /**
@@ -50,6 +58,12 @@ export interface SendOptions {
    * Sent as the `X-Olbrain-User-Token` header. Server-side only.
    */
   userToken?: string;
+  /**
+   * Sent as the `Idempotency-Key` header: pass the same key when YOU resend a
+   * message (a "Tap to retry" button), and the first reply comes back instead
+   * of a second one. The SDK's own retries are already covered.
+   */
+  idempotencyKey?: string;
 }
 
 /**
