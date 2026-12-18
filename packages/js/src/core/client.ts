@@ -264,15 +264,15 @@ export class AgentClient {
 
   /**
    * One chat message, resent on a timeout, a network error, a 502/503/504 or a
-   * 409 message_in_progress. The API answers a resend from the first reply,
-   * so a resend is never answered or charged twice. Within a conversation it
-   * matches the resend by session_id; a message without one (a new
-   * conversation) gets an Idempotency-Key, the same on every resend. A key is
-   * not added otherwise: a request with a key is matched by that key alone,
-   * which would stop the API catching a resend made by a new call.
+   * 409 message_in_progress. Every message carries an Idempotency-Key, the
+   * same on each of its resends, so the API answers a resend from the first
+   * reply: never answered or charged twice. A new call gets a new key, so a
+   * person who sends the same words twice ("yes", "yes") is answered twice.
+   * To resend a message from a new call yourself, pass the same
+   * idempotencyKey both times.
    */
   private async _chat(payload: Record<string, any>, timeout: number, userToken?: string, idempotencyKey?: string): Promise<any> {
-    const key = idempotencyKey ?? (payload.session_id ? undefined : newIdempotencyKey());
+    const key = idempotencyKey ?? newIdempotencyKey();
     for (let attempt = 0; ; attempt++) {
       try {
         return await this._request('POST', this._chatPath(), payload, timeout, userToken, key);

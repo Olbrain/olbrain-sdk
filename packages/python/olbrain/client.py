@@ -563,14 +563,13 @@ class AgentClient:
     def _post_chat(self, payload, timeout, user_token, idempotency_key, operation) -> requests.Response:
         """
         One chat message, resent on a timeout, a connection error, a 502/503/504 or a
-        409 message_in_progress. The API answers a resend from the first reply, so a
-        resend is never answered or charged twice. Within a conversation it matches the
-        resend by session_id; a message without one (a new conversation) gets an
-        Idempotency-Key, the same on every resend. A key is not added otherwise: a
-        request with a key is matched by that key alone, which would stop the API
-        catching a resend made by a new call.
+        409 message_in_progress. Every message carries an Idempotency-Key, the same on
+        each of its resends, so the API answers a resend from the first reply: never
+        answered or charged twice. A new call gets a new key, so a person who sends the
+        same words twice ("yes", "yes") is answered twice. To resend a message from a new
+        call yourself, pass the same idempotency_key both times.
         """
-        key = idempotency_key or (None if payload.get('session_id') else uuid.uuid4().hex)
+        key = idempotency_key or uuid.uuid4().hex
         headers = {
             'Authorization': f'Bearer {self.api_key}',
             'Content-Type': 'application/json',
