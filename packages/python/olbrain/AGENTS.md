@@ -112,11 +112,10 @@ and returns the reply, whose `session_id` you keep. (`create_session` sends its
 
 A chat message that fails with a timeout, a connection error, a 502/503/504 or a
 409 `message_in_progress` is resent, up to `max_retries` times (1 s, then 2 s;
-5 s after a 409). The API answers a resend from the first reply, so it is never
-answered or charged twice. Inside a conversation the API matches the resend by
-`session_id`. A message with no session yet (`create_session`, or
-`send_and_wait(None, ...)`) gets an `Idempotency-Key` header, the same on every
-resend.
+5 s after a 409). Every message carries an `Idempotency-Key` header, the same on
+each of its resends, so the API answers a resend from the first reply: it is
+never answered or charged twice. Each call gets a new key, so a person who sends
+the same words twice ("yes", "yes") is answered twice.
 
 To resend a message yourself (a "Tap to retry" button), pass the same
 `idempotency_key` (any 1–255 characters, such as a UUID) on both calls:
