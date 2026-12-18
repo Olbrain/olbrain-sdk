@@ -356,14 +356,22 @@ describe('AgentClient', () => {
     beforeEach(() => vi.useFakeTimers());
     afterEach(() => { vi.useRealTimers(); (global.fetch as any).mockReset(); });
 
-    it('resends a message after a 502, with no Idempotency-Key inside a conversation', async () => {
+    it('resends a message after a 502 under its own Idempotency-Key, inside a conversation too', async () => {
       (global.fetch as any).mockResolvedValueOnce(fail(502, 'upstream_error')).mockResolvedValueOnce(ok({ response: 'Hi', session_id: 's1' }));
       const sent = client.sendAndWait('s1', 'Hello');
       await vi.runAllTimersAsync();
       expect((await sent).text).toBe('Hi');
       expect(global.fetch).toHaveBeenCalledTimes(2);
       expect((global.fetch as any).mock.calls[0][1].body).toBe((global.fetch as any).mock.calls[1][1].body);
-      expect(headersOf(0)['Idempotency-Key']).toBeUndefined();
+      expect(headersOf(0)['Idempotency-Key']).toMatch(/.{16,}/);
+      expect(headersOf(1)['Idempotency-Key']).toBe(headersOf(0)['Idempotency-Key']);
+    });
+
+    it('the same words sent twice are two messages, each with its own key', async () => {
+      (global.fetch as any).mockResolvedValue(ok({ response: 'ok', session_id: 's1' }));
+      await client.sendAndWait('s1', 'yes');
+      await client.sendAndWait('s1', 'yes');
+      expect(headersOf(0)['Idempotency-Key']).not.toBe(headersOf(1)['Idempotency-Key']);
     });
 
     it('resends after a timeout and after message_in_progress, but not after agent_archived', async () => {
