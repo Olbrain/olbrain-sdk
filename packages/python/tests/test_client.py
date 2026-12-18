@@ -147,3 +147,64 @@ class TestMessageStream:
         requests_mock.get(f"{SESSION}/messages", status_code=401)
         with pytest.raises(OlbrainError, match="HTTP 401"):
             stream._poll(deliver=True)
+
+
+class TestResends:
+    """A resend is answered from the first reply, so the SDK resends a chat message that may not have arrived."""
+
+    @pytest.fixture(autouse=True)
+    def no_sleep(self, monkeypatch):
+        monkeypatch.setattr("olbrain.client.time.sleep", lambda s: None)
+
+    def test_resends_after_a_502_with_no_key_inside_a_conversation(self, client, requests_mock):
+        requests_mock.post(CHAT, [{"status_code": 502, "json": {"error": {"code": "upstream_error"}}},
+                                  {"json": {"session_id": "s1", "response": "Hi"}}])
+        assert client.send_and_wait("s1", "Hello").text == "Hi"
+        first, second = requests_mock.request_history
+        assert first.json() == second.json()
+        assert "Idempotency-Key" not in first.headers
+
+    def test_resends_after_a_timeout_and_message_in_progress_but_not_agent_archived(self, client, requests_mock):
+        import requests
+        requests_mock.post(CHAT, [{"exc": requests.exceptions.ReadTimeout},
+                                  {"status_code": 409, "json": {"error": {"code": "message_in_progress"}}},
+                                  {"json": {"session_id": "s1", "response": "Hi"}}])
+        assert client.send_and_wait("s1", "Hello").text == "Hi"
+        assert requests_mock.call_count == 3
+
+        requests_mock.reset_mock()
+        requests_mock.post(CHAT, status_code=409, json={"error": {"code": "agent_archived"}})
+        with pytest.raises(OlbrainError):
+            client.send_and_wait("s1", "Hello")
+        assert requests_mock.call_count == 1
+
+    def test_gives_up_after_max_retries(self, client, requests_mock):
+        requests_mock.post(CHAT, status_code=503, json={"error": {"code": "billing_unavailable"}})
+        with pytest.raises(OlbrainError):
+            client.send_and_wait("s1", "Hello")
+        assert requests_mock.call_count == 3
+
+    def test_never_resends_with_max_retries_0_nor_a_request_error(self, client, requests_mock):
+        requests_mock.post(CHAT, status_code=502, json={})
+        with pytest.raises(OlbrainError):
+            AgentClient(agent_id="a1", api_key="ak_test", max_retries=0).send_and_wait("s1", "Hello")
+        requests_mock.post(CHAT, status_code=422, json={"error": {"code": "idempotency_key_reused"}})
+        with pytest.raises(OlbrainError):
+            client.send_and_wait("s1", "Hello")
+        assert requests_mock.call_count == 2
+
+    def test_a_new_conversation_carries_one_key_the_same_on_every_resend(self, client, requests_mock):
+        import requests
+        requests_mock.post(CHAT, [{"exc": requests.exceptions.ConnectionError},
+                                  {"json": {"session_id": "s9", "response": "Hi"}}])
+        assert client.send_and_wait(None, "Hello").session_id == "s9"
+        first, second = requests_mock.request_history
+        assert len(first.headers["Idempotency-Key"]) >= 16
+        assert second.headers["Idempotency-Key"] == first.headers["Idempotency-Key"]
+
+    def test_create_session_and_your_own_key(self, client, requests_mock):
+        requests_mock.post(CHAT, json={"session_id": "s1", "response": "Hi"})
+        client.create_session(title="Hi")
+        client.send("s1", "Hello", idempotency_key="msg-42")
+        assert requests_mock.request_history[0].headers.get("Idempotency-Key")
+        assert requests_mock.request_history[1].headers["Idempotency-Key"] == "msg-42"

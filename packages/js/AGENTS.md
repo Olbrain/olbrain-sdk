@@ -50,6 +50,7 @@ const client = new AgentClient({
   agentId: 'your-agent-id',          // required, non-empty
   apiKey: process.env.OLBRAIN_API_KEY!, // required, see prefixes above
   baseUrl: undefined,                // default https://webhook.olbrain.com
+  maxRetries: 2,                     // default 2; 0 = never resend (see Resends)
 });
 
 const sessionId = await client.createSession({ title: 'Support chat', userId: 'u_42' });
@@ -102,6 +103,21 @@ const reply = await client.sendAndWait(sessionId, text, { userToken });
 - `sub`: your user's id as a **string**, 1–64 of `A–Z a–z 0–9 _ . : @ + -`. `exp` is required, at most 24 h ahead. `name` and `email` are optional.
 - The same `sub` is the same person on the website chat and through the API.
 - Sent as the `X-Olbrain-User-Token` header, only with your organization's own `ak_` key. A bad or expired token throws `AuthenticationError` (`user_token_invalid`). It is never treated as anonymous.
+
+### Resends (`maxRetries`, `idempotencyKey`)
+
+A chat message that fails with a timeout, a network error, a 502/503/504 or a
+409 `message_in_progress` is resent, up to `maxRetries` times (1 s, then 2 s;
+5 s after a 409). The API answers a resend from the first reply, so it is never
+answered or charged twice. Inside a conversation the API matches the resend by
+`session_id`. A message with no session yet (`createSession`) gets an
+`Idempotency-Key` header, the same on every resend.
+
+To resend a message yourself (a "Tap to retry" button), pass the same
+`idempotencyKey` (any 1–255 characters, such as a UUID) on both calls:
+`sendAndWait(sessionId, text, { idempotencyKey })`. A different message under a
+used key throws `NetworkError` with `statusCode` 422 and `code`
+`idempotency_key_reused`.
 
 ### Person records (`setPersonRecord`, `getPersonRecord`)
 

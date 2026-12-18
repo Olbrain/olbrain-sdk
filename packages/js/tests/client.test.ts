@@ -2,7 +2,7 @@
  * Tests for AgentClient
  */
 
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { AgentClient } from '../src/core/client';
 import {
   AuthenticationError,
@@ -343,6 +343,76 @@ describe('AgentClient', () => {
       expect(headers['Authorization']).toContain('Bearer sk_live_test_key');
       expect(headers['X-Agent-ID']).toBe('test-agent');
       expect(headers['Content-Type']).toBe('application/json');
+    });
+  });
+
+  describe('resends (a resend is answered from the first reply)', () => {
+    const ok = (body: any) => ({ ok: true, status: 200, json: async () => body });
+    const fail = (status: number, code?: string) => ({
+      ok: false, status, statusText: 'err', headers: new Map(), json: async () => ({ error: { code, message: code || 'err' } }),
+    });
+    const headersOf = (i: number) => (global.fetch as any).mock.calls[i][1].headers;
+
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => { vi.useRealTimers(); (global.fetch as any).mockReset(); });
+
+    it('resends a message after a 502, with no Idempotency-Key inside a conversation', async () => {
+      (global.fetch as any).mockResolvedValueOnce(fail(502, 'upstream_error')).mockResolvedValueOnce(ok({ response: 'Hi', session_id: 's1' }));
+      const sent = client.sendAndWait('s1', 'Hello');
+      await vi.runAllTimersAsync();
+      expect((await sent).text).toBe('Hi');
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+      expect((global.fetch as any).mock.calls[0][1].body).toBe((global.fetch as any).mock.calls[1][1].body);
+      expect(headersOf(0)['Idempotency-Key']).toBeUndefined();
+    });
+
+    it('resends after a timeout and after message_in_progress, but not after agent_archived', async () => {
+      const abort = Object.assign(new Error('This operation was aborted'), { name: 'AbortError' });
+      (global.fetch as any).mockRejectedValueOnce(abort).mockResolvedValueOnce(fail(409, 'message_in_progress')).mockResolvedValueOnce(ok({ response: 'Hi', session_id: 's1' }));
+      const sent = client.sendAndWait('s1', 'Hello');
+      await vi.runAllTimersAsync();
+      expect((await sent).text).toBe('Hi');
+      expect(global.fetch).toHaveBeenCalledTimes(3);
+
+      (global.fetch as any).mockClear();
+      (global.fetch as any).mockResolvedValueOnce(fail(409, 'agent_archived'));
+      await expect(client.sendAndWait('s1', 'Hello')).rejects.toMatchObject({ statusCode: 409, code: 'agent_archived' });
+      expect(global.fetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('gives up after maxRetries and throws the last error', async () => {
+      (global.fetch as any).mockResolvedValue(fail(503));
+      const sent = client.sendAndWait('s1', 'Hello').catch((e) => e);
+      await vi.runAllTimersAsync();
+      expect(await sent).toMatchObject({ statusCode: 503 });
+      expect(global.fetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('never resends with maxRetries: 0, nor a 4xx about the request', async () => {
+      const once = new AgentClient({ agentId: 'test-agent', apiKey: 'sk_live_test_key', maxRetries: 0 });
+      (global.fetch as any).mockResolvedValueOnce(fail(502));
+      await expect(once.sendAndWait('s1', 'Hello')).rejects.toMatchObject({ statusCode: 502 });
+      (global.fetch as any).mockResolvedValueOnce(fail(422, 'idempotency_key_reused'));
+      await expect(client.sendAndWait('s1', 'Hello')).rejects.toMatchObject({ statusCode: 422 });
+      expect(global.fetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('a new conversation carries one Idempotency-Key, the same on every resend', async () => {
+      (global.fetch as any).mockRejectedValueOnce(new TypeError('fetch failed')).mockResolvedValueOnce(ok({ session_id: 's9' }));
+      const created = client.createSession({ title: 'Hi' });
+      await vi.runAllTimersAsync();
+      expect(await created).toBe('s9');
+      const key = headersOf(0)['Idempotency-Key'];
+      expect(key).toMatch(/.{16,}/);
+      expect(headersOf(1)['Idempotency-Key']).toBe(key);
+    });
+
+    it('sends your own idempotencyKey, and never one on a read', async () => {
+      (global.fetch as any).mockResolvedValueOnce(ok({ response: 'Hi', session_id: 's1' })).mockResolvedValueOnce(ok({ messages: [] }));
+      await client.sendAndWait('s1', 'Hello', { idempotencyKey: 'msg-42' });
+      await client.getMessages('s1');
+      expect(headersOf(0)['Idempotency-Key']).toBe('msg-42');
+      expect(headersOf(1)['Idempotency-Key']).toBeUndefined();
     });
   });
 });

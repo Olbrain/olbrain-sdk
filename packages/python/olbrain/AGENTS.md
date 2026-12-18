@@ -51,13 +51,14 @@ with AgentClient(agent_id="your-agent-id", api_key=os.environ["OLBRAIN_API_KEY"]
         print("agent error:", reply.error)
 ```
 
-### `AgentClient(agent_id, api_key, agent_url=None)`
+### `AgentClient(agent_id, api_key, agent_url=None, max_retries=2)`
 
 - `agent_id`: required. An empty value raises `ValueError`.
 - `api_key`: must start with `ak_`, `sk_live_`, `org_live_`, `sk_` or `org_`,
   or the constructor raises `ValueError`.
 - `agent_url`: optional. Defaults to the `OLBRAIN_AGENT_URL` environment
   variable if set, otherwise `https://webhook.olbrain.com`.
+- `max_retries`: optional, default 2; 0 never resends. See Resends.
 
 Chat calls are `POST {agent_url}/api/agents/webhook/{agent_id}` with
 `Authorization: Bearer <api_key>`. Session reads are
@@ -106,6 +107,21 @@ To start a signed-in user's chat without a throwaway first message, call
 `send_and_wait(None, first_message, user_token=token)`: it creates the session
 and returns the reply, whose `session_id` you keep. (`create_session` sends its
 `title` to the agent as a real, billed message.)
+
+### Resends (`max_retries`, `idempotency_key`)
+
+A chat message that fails with a timeout, a connection error, a 502/503/504 or a
+409 `message_in_progress` is resent, up to `max_retries` times (1 s, then 2 s;
+5 s after a 409). The API answers a resend from the first reply, so it is never
+answered or charged twice. Inside a conversation the API matches the resend by
+`session_id`. A message with no session yet (`create_session`, or
+`send_and_wait(None, ...)`) gets an `Idempotency-Key` header, the same on every
+resend.
+
+To resend a message yourself (a "Tap to retry" button), pass the same
+`idempotency_key` (any 1–255 characters, such as a UUID) on both calls:
+`send_and_wait(session_id, text, idempotency_key=key)`. A different message
+under a used key raises `OlbrainError` (422 `idempotency_key_reused`).
 
 ### Person records (`set_person_record`, `get_person_record`)
 
