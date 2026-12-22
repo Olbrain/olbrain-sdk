@@ -174,7 +174,7 @@ Check `success` as well as catching exceptions. A 200 response can still carry
 ```html
 <script src="https://unpkg.com/@olbrain/js-sdk@1.6.0/dist/widget.widget.global.js"></script>
 <script>
-  const widget = new OlbrainWidget.ChatWidget({ agentId: '…', apiKey: 'sk_live_…' });
+  const widget = new OlbrainWidget.ChatWidget({ agentId: '…', apiKey: 'ak_…' });
   widget.mount(); // or widget.mount('#chat') / widget.mount(element)
 </script>
 ```
