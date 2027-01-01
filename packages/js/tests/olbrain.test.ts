@@ -39,6 +39,8 @@ describe('Olbrain', () => {
     await olbrain.runs.get('wf', 'r/1');
     expect(lastCall()[0]).toBe('https://dispatcher.test/api/agents/wf/runs/r%2F1');
     expect(lastCall()[1].headers.Authorization).toBe('Bearer t2');
+    await olbrain.runs.output('wf', 'r/1', 's 1');
+    expect(lastCall()[0]).toBe('https://dispatcher.test/api/agents/wf/runs/r%2F1/steps/s%201/output');
   });
 
   it('controls runs and handles approvals', async () => {
