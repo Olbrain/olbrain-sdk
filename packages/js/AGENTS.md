@@ -224,6 +224,7 @@ snake_case keys. The one exception is `workflows.run`, which returns camelCase.
 | `workflows.run(agentId, { payload?, variables? } = {})` | `POST /api/workflows/{agentId}/trigger` | `{ runId, status }` |
 | `runs.list(agentId, { status?, limit? } = {})` | `GET /api/agents/{agentId}/runs` | `Run[]` |
 | `runs.get(agentId, runId)` | `GET …/runs/{runId}` | `Run` |
+| `runs.output(agentId, runId, stepId)` | `GET …/runs/{runId}/steps/{stepId}/output` | `{ run_id, step_id, output }` (the step's full output, up to 2 MB; `runs.get` keeps an 8 KB preview) |
 | `runs.cancel / pause / retry / resume(agentId, runId)` | `POST …/runs/{runId}/{verb}` | `Record<string, unknown>` |
 | `approvals.list(agentId, runId)` | `GET …/runs/{runId}/approvals` | `Approval[]` |
 | `approvals.resolve(agentId, runId, { exceptionId, resolution, modifiedData? })` | `POST …/approvals/resolve` | `ResolveResult` |

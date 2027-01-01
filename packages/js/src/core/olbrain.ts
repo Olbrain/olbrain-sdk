@@ -33,6 +33,13 @@ export interface Run {
   [key: string]: unknown;
 }
 
+/** One step's full output, as `runs.output` returns it (`runs.get` keeps only an 8 KB preview per step). */
+export interface StepOutput {
+  run_id: string;
+  step_id: string;
+  output: unknown;
+}
+
 export interface Approval {
   exception_id: string;
   step_id: string;
@@ -89,6 +96,9 @@ export class Olbrain {
       return this.request<Run[]>('GET', `/api/agents/${enc(agentId)}/runs${qs ? `?${qs}` : ''}`);
     },
     get: (agentId: string, runId: string) => this.request<Run>('GET', `/api/agents/${enc(agentId)}/runs/${enc(runId)}`),
+    /** The FULL output of one step of a run, up to 2 MB (413 `output_too_large` past it). Same access as `get`. */
+    output: (agentId: string, runId: string, stepId: string) =>
+      this.request<StepOutput>('GET', `/api/agents/${enc(agentId)}/runs/${enc(runId)}/steps/${enc(stepId)}/output`),
     cancel: (agentId: string, runId: string) => this.control(agentId, runId, 'cancel'),
     pause: (agentId: string, runId: string) => this.control(agentId, runId, 'pause'),
     retry: (agentId: string, runId: string) => this.control(agentId, runId, 'retry'),

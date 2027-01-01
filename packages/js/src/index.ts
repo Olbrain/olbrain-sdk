@@ -7,7 +7,7 @@
 export { AgentClient } from './core/client';
 
 export { Olbrain } from './core/olbrain';
-export type { OlbrainConfig, Run, RunSummary, Approval, ResolveInput, ResolveResult } from './core/olbrain';
+export type { OlbrainConfig, Run, RunSummary, StepOutput, Approval, ResolveInput, ResolveResult } from './core/olbrain';
 export type { StreamMessageInput } from './core/research';
 export type { LiveSubscription } from './core/researchLive';
 
@@ -44,4 +44,4 @@ export {
 } from './core/exceptions';
 
 // Version
-export const VERSION = '1.7.1';
+export const VERSION = '1.8.0';
